@@ -1,0 +1,127 @@
+pipeline {
+  agent { docker { image 'hashicorp/terraform:1.13.5' args '-u root:root -v $WORKSPACE:/workspace -w /workspace' } }
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    ansiColor('xterm')
+  }
+
+  parameters {
+    choice(name: 'ENV', choices: ['dev','stage','prod'], description: 'Target environment')
+    booleanParam(name: 'APPROVE_APPLY', defaultValue: false, description: 'Run terraform apply automatically (otherwise manual approval)')
+    string(name: 'S3_ENDPOINT', defaultValue: 'http://minio:9000', description: 'Путь к Minio')
+    string(name: 'S3_BUCKET',   defaultValue: 'tf-state',    description: 'State bucket name')
+    string(name: 'S3_REGION',   defaultValue: 'us-east-1',   description: 'Заглушка для minio')
+    string(name: 'S3_PREFIX',   defaultValue: 'b20',         description: 'Key prefix (per project)')
+    booleanParam(name: 'S3_FORCE_PATH_STYLE', defaultValue: true, description: 'Force path style (MinIO/YC)')
+    booleanParam(name: 'S3_SKIP_SSL_VERIFY',  defaultValue: true, description: 'Skip TLS verify for HTTP MinIO')
+  }
+
+  environment {
+    TF_IN_AUTOMATION = 'true'
+    TF_INPUT = 'false'
+  }
+
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
+    }
+
+    stage('Prepare backend config') {
+      steps {
+        sh '''
+          mkdir -p .backend
+          cat > .backend/backend.hcl <<EOF
+          bucket        = "${S3_BUCKET}"
+          key           = "${S3_PREFIX}/${ENV}/terraform.tfstate"
+          region        = "${S3_REGION}"
+          endpoint      = "${S3_ENDPOINT}"
+          force_path_style = ${S3_FORCE_PATH_STYLE}
+          skip_credentials_validation = true
+          skip_region_validation      = true
+          skip_requesting_account_id  = true
+          insecure                    = ${S3_SKIP_SSL_VERIFY}
+          EOF
+          echo "Backend config prepared:"
+          cat .backend/backend.hcl
+        '''
+      }
+    }
+
+    stage('Terraform Validate') {
+      steps {
+        dir("Task2Advanced/terraform/envs/${ENV}") {
+          sh 'terraform -version'
+          sh 'terraform fmt -check -recursive'
+          sh 'terraform validate || true' 
+        }
+      }
+    }
+
+    stage('Terraform Init') {
+      steps {
+        withCredentials([string(credentialsId: 'S3_ACCESS_KEY', variable: 'AWS_ACCESS_KEY_ID'),
+                         string(credentialsId: 'S3_SECRET_KEY', variable: 'AWS_SECRET_ACCESS_KEY')]) {
+          dir("Task2Advanced/terraform/envs/${ENV}") {
+            sh '''
+              terraform init \
+                -backend-config=../../.backend/backend.hcl \
+                -reconfigure
+            '''
+          }
+        }
+      }
+    }
+
+    stage('Terraform Plan') {
+      steps {
+        withCredentials([string(credentialsId: 'S3_ACCESS_KEY', variable: 'AWS_ACCESS_KEY_ID'),
+                         string(credentialsId: 'S3_SECRET_KEY', variable: 'AWS_SECRET_ACCESS_KEY')]) {
+          lock(resource: "tf-${params.ENV}", inversePrecedence: true) {
+            dir("Task2Advanced/terraform/envs/${ENV}") {
+              sh '''
+                terraform plan \
+                  -var-file="${ENV}.tfvars" \
+                  -out=plan.tfplan \
+                  -no-color
+              '''
+              sh 'terraform show -no-color plan.tfplan > plan.txt'
+              archiveArtifacts artifacts: 'terraform/envs/**/plan.txt, terraform/envs/**/plan.tfplan', fingerprint: true
+            }
+          }
+        }
+      }
+    }
+
+    stage('Manual approval?') {
+      when { expression { return !params.APPROVE_APPLY } }
+      steps {
+        timeout(time: 1, unit: 'HOURS') {
+          input message: "Approve terraform apply for ${params.ENV}?", ok: 'Apply'
+        }
+      }
+    }
+
+    stage('Terraform Apply') {
+      steps {
+        withCredentials([string(credentialsId: 'S3_ACCESS_KEY', variable: 'AWS_ACCESS_KEY_ID'),
+                         string(credentialsId: 'S3_SECRET_KEY', variable: 'AWS_SECRET_ACCESS_KEY')]) {
+          lock(resource: "tf-${params.ENV}", inversePrecedence: true) {
+            dir("Task2Advanced/terraform/envs/${ENV}") {
+              sh 'terraform apply -auto-approve plan.tfplan'
+            }
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      dir("Task2Advanced/terraform/envs/${ENV}") {
+        sh 'terraform state list || true'
+      }
+    }
+  }
+}

@@ -1,0 +1,76 @@
+@startuml
+
+!includeurl https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4.puml
+!includeurl https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(doctor, "Врач/Оператор")
+Person(patient, "Пациент")
+Person(analyst, "Аналитик/BI")
+System_Boundary(b20,"Будущее 2.0 (DDD Bounded Contexts)") {
+
+  Container_Boundary(ehr,"Медицинский контекст (EHR)") {
+    Container(ehr_core,"EHR Core","Go/Java","Пациенты, визиты, назначения")
+    Container(ehr_orders,"Orders","Go","Направления, статусы")
+  }
+
+  Container_Boundary(diag,"Диагностический контекст (Imaging/Lab)") {
+    Container(pacs,"Imaging/PACS","Python/Go","Снимки, метаданные")
+    Container(lab,"Lab","Go","Лабораторные исследования")
+  }
+
+  Container_Boundary(ai,"AI-контекст") {
+    Container(ai_train,"Training","Python/Airflow","Обучение/валидация")
+    Container(ai_serv,"Serving","Python/FastAPI","Инференс")
+    Container(ai_feat,"Feature Store","Feast","Фичи online/offline")
+  }
+
+  Container_Boundary(cust,"Клиент/KYC") {
+    Container(cdm,"Customer Master","Java","Анкеты, KYC")
+  }
+
+  Container_Boundary(fin,"Финтех-контекст") {
+    Container(acc,"Accounts","Java","Счета/балансы")
+    Container(pay,"Payments","Go","Платежи")
+    Container(loan,"Loans","Java","Заявки, договоры")
+  }
+
+  Container_Boundary(bill,"Биллинг/Расчёты") {
+    Container(inv,"Invoicing","Go","Инвойсы, тарифы")
+  }
+
+  Container_Boundary(sec,"Compliance/Consent") {
+    Container(cons,"Consent","Go","Согласия/политики")
+  }
+
+  Container_Boundary(ss,"Self-Service / Data Products") {
+    Container(portal,"Портал/BI","Dremio/BI","Каталог витрин, SQL")
+  }
+
+  Container_Boundary(bus,"Событийная платформа") {
+    Container(kafka,"Kafka","Event Bus","События доменов")
+    Container(camel,"Camel Bridge","ESB","Мост на миграции")
+  }
+}
+
+Rel(doctor, ehr_core, "Рабочее место")
+Rel(patient, portal, "Самообслуживание/личный кабинет")
+Rel(analyst, portal, "Аналитика")
+
+Rel(ehr_core, kafka, "publish: PatientRegistered, EncounterCreated")
+Rel(pacs, kafka, "publish: ImagingStudyStored")
+Rel(lab, kafka, "publish: LabResultReady")
+Rel(cdm, kafka, "publish: CustomerKycApproved")
+Rel(acc, kafka, "publish: AccountOpened, TransactionPosted")
+Rel(loan, kafka, "publish: CreditAgreementCreated")
+Rel(ai_serv, kafka, "publish: AiStudyAnalyzed")
+Rel(inv, kafka, "publish: InvoiceIssued")
+
+Rel(kafka, portal, "consume curated topics")
+Rel(kafka, ai_train, "consume (offline)")
+Rel(kafka, ai_feat, "consume features stream")
+Rel(kafka, pay, "consume: InvoiceIssued → Payment")
+Rel(kafka, bill, "consume: EncounterCreated → Billing")
+Rel(kafka, cons, "consume: ConsentUpdated")
+
+Rel_L(camel, kafka, "bridge legacy ↔ events")
+@enduml
