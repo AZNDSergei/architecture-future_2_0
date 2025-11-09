@@ -1,7 +1,7 @@
 # Каталог доменных событий
 
 Формат контракта (минимальный):
-- `eventName` (строка, версия в SR), `eventId` (UUID), `occurredAt` (UTC)
+- `eventName` (строка), `eventId` (UUID), `occurredAt` (UTC)
 - `aggregateType`, `aggregateId`, `version`
 - `payload` (минимальный набор полей), `sourceContext` (строка), `schemaVersion`
 
