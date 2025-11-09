@@ -39,7 +39,7 @@
 
 ## Биллинг/Расчёты
 - **Invoice**: invoiceId, subject(encounterId/agreementId), amount, dueDate, status.  
-  Инварианты: сумма >= 0; статусы Issued-Paid/Overdue.
+  Инварианты: сумма >= 0; конечный автомат по статусам: Issued-Paid/Overdue.
 
 ## Compliance/Consent
 - **Consent**: consentId, scope, subject(patientId/customerId), status, policyRefs.  
